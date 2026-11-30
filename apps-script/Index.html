@@ -156,6 +156,24 @@
   .apt-baixo{background:#FFF6D6;border-color:#F2D46B}.apt-baixo b{color:#B37400}
   .apt-falta{background:#FDECEA;border-color:#F3B3AD}.apt-falta b{color:var(--pen)}
   .apt-neutro{background:var(--fundo);color:var(--suave)}.apt-neutro b{color:var(--suave);font-size:14px}
+  /* ---------- GANTT ---------- */
+  .gantt{border:1px solid var(--borda);border-radius:12px;padding:10px 12px;overflow-x:auto}
+  .gantt .gl{display:flex;align-items:center;min-width:760px;border-bottom:1px solid #EEF1F6}
+  .gantt .gl:last-child{border-bottom:0}
+  .gantt .gn{flex:0 0 190px;font-size:13px;font-weight:700;padding:6px 8px 6px 0;line-height:1.2}
+  .gantt .gn small{display:block;font-weight:400;color:var(--suave);font-size:11px}
+  .gantt .gt{position:relative;flex:1;height:34px}
+  .gantt .gjan{position:absolute;top:3px;bottom:3px;background:#F1F5FB;border-radius:4px}
+  .gantt .gb{position:absolute;top:7px;height:20px;border-radius:5px;font-size:10px;color:#fff;font-weight:700;overflow:hidden;white-space:nowrap;padding:3px 5px;cursor:pointer;box-sizing:border-box;border:1px solid rgba(0,0,0,.08)}
+  .gantt .gb.g-CONCLUIDO{background:var(--ok)}.gantt .gb.g-ANDAMENTO{background:#F2B705;color:#000}
+  .gantt .gb.g-LIMA{background:#7F5CFA}.gantt .gb.g-PENDENTE{background:var(--pen)}
+  .gantt .gb.aberto{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.35) 0 6px,transparent 6px 12px)}
+  .gantt .gx{position:absolute;top:0;bottom:0;border-left:1px dashed #D5DCE8}
+  .gantt .ghead .gt{height:20px}
+  .gantt .ghead .gx span{position:absolute;top:0;left:3px;font-size:11px;color:var(--suave)}
+  .gantt .gagora{position:absolute;top:0;bottom:0;border-left:2px solid var(--pen)}
+  .gantt .gvazio{position:absolute;left:8px;top:9px;font-size:12px;color:var(--pen);font-weight:700}
+  .gdet{margin-top:8px;font-size:13px;min-height:18px}
 </style>
 </head>
 <body>
@@ -880,6 +898,67 @@ function liderPendHtml() {
     }).join('');
 }
 
+
+/* ----- Gantt por funcionário (Dashboard do líder/PCM) ----- */
+function janelaMin(txt) { var m = String(txt || '').match(/(\d{1,2}):(\d{2}).*?(\d{1,2}):(\d{2})/); if (!m) return null;
+  var a = (+m[1]) * 60 + (+m[2]), b = (+m[3]) * 60 + (+m[4]); if (b <= a) b += 1440; return { ini: a, fim: b }; }
+function ganttHtml(d) {
+  var t = LID.ganttTurno || LID.turno || d.turnoAtual || 'A';
+  var jan = janelaMin(d.janelas[t]) || { ini: 0, fim: 1440 };
+  var ajusta = function (hm) { var m = minT0(hm); if (m === null) return null; if (m < jan.ini - 180) m += 1440; return m; };
+  var ocos = d.ocorrencias.filter(function (o) { return o.turno === t; });
+  var ini = jan.ini, fim = jan.fim;
+  ocos.forEach(function (o) { var a = ajusta(o.inicio), b = ajusta(o.fim); if (a !== null) ini = Math.min(ini, a); if (b !== null) fim = Math.max(fim, b < a ? b + 1440 : b); });
+  ini = Math.floor((ini - 15) / 60) * 60; fim = Math.ceil((fim + 15) / 60) * 60;
+  var tot = fim - ini, pos = function (m) { return ((m - ini) / tot * 100).toFixed(2) + '%'; };
+  // pessoas: escaladas no turno + quem lançou nele
+  var pessoas = {}, ordem = [];
+  d.escalados.filter(function (p) { return p.turno === t; }).forEach(function (p) { pessoas[p.cracha] = { nome: p.nome, oficina: p.oficina, ocos: [] }; ordem.push(p.cracha); });
+  ocos.forEach(function (o) { if (!pessoas[o.cracha]) { pessoas[o.cracha] = { nome: o.nome, oficina: o.oficina, ocos: [], fora: true }; ordem.push(o.cracha); } pessoas[o.cracha].ocos.push(o); });
+  ordem.sort(function (a, b) { return pessoas[a].nome < pessoas[b].nome ? -1 : 1; });
+  var agoraMin = null;
+  if (d.dk === d.hoje || (t === 'C' && d.dk < d.hoje)) { var n = new Date(); agoraMin = n.getHours() * 60 + n.getMinutes(); if (agoraMin < jan.ini - 180) agoraMin += 1440; if (agoraMin < ini || agoraMin > fim) agoraMin = null; }
+  LID.ganttItens = [];
+  var h = '<div class="secao" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">Linha do tempo por funcionário ' +
+    ['A','B','C','D'].map(function (x) { return '<button class="bt mini ' + (x === t ? '' : 'sec') + '" onclick="LID.ganttTurno=\'' + x + '\';liderAba(\'dash\')">' + rt(x) + '</button>'; }).join('') + '</div>';
+  h += '<div class="gantt"><div class="gl ghead"><div class="gn"></div><div class="gt">';
+  for (var m = ini; m <= fim; m += 60) { var hh_ = Math.floor(m / 60) % 24; h += '<div class="gx" style="left:' + pos(m) + '"><span>' + ('0' + hh_).slice(-2) + 'h</span></div>'; }
+  h += '</div></div>';
+  if (!ordem.length) h += '<div class="vazio" style="padding:14px">Ninguém escalado nem lançamento neste turno.</div>';
+  ordem.forEach(function (k) {
+    var p = pessoas[k], min = 0;
+    h += '<div class="gl"><div class="gn">' + esc(p.nome) + '<small>' + (d.oficina === 'TODAS' && p.oficina ? esc(p.oficina) + ' · ' : '');
+    var barras = '';
+    p.ocos.forEach(function (o) {
+      var a = ajusta(o.inicio); if (a === null) return;
+      var aberto = !o.fim, b = aberto ? (agoraMin !== null && agoraMin > a ? agoraMin : Math.max(a + 30, Math.min(jan.fim, fim))) : ajusta(o.fim);
+      if (b < a) b += 1440;
+      if (!aberto) min += b - a;
+      var i = LID.ganttItens.push(o) - 1;
+      barras += '<div class="gb g-' + o.status + (aberto ? ' aberto' : '') + '" style="left:' + pos(a) + ';width:calc(' + pos(b) + ' - ' + pos(a) + ')" title="' +
+        esc(o.inicio + '–' + (o.fim || '…') + ' · ' + (o.equipamento ? o.equipamento + ' · ' : '') + o.ocorrencia) + '" onclick="ganttDet(' + i + ')">' + esc(o.equipamento || o.ocorrencia) + '</div>';
+    });
+    h += hh(min) + ' lançadas' + (p.fora ? ' · fora da escala' : '') + '</small></div><div class="gt">';
+    for (var m2 = ini; m2 <= fim; m2 += 60) h += '<div class="gx" style="left:' + pos(m2) + '"></div>';
+    h += '<div class="gjan" style="left:' + pos(jan.ini) + ';width:calc(' + pos(jan.fim) + ' - ' + pos(jan.ini) + ')"></div>';
+    if (agoraMin !== null) h += '<div class="gagora" style="left:' + pos(agoraMin) + '"></div>';
+    h += (barras || '<div class="gvazio">sem lançamento</div>') + '</div></div>';
+  });
+  h += '</div><div class="gdet" id="ganttDet"><span style="color:var(--suave)">Toque numa barra para ver o detalhe. Faixa cinza = horário do turno' +
+    (agoraMin !== null ? ' · linha vermelha = agora' : '') + ' · barra listrada = ainda sem hora de fim.</span></div>' +
+    '<div class="legenda" style="margin-top:6px"><span class="p-CONCLUIDO">Concluído</span><span style="background:#F2B705">Andamento</span>' +
+    (s_temLima() ? '<span class="p-LIMA">LIMA</span>' : '') + '</div>';
+  return h;
+}
+function s_temLima() { return !!document.querySelector('[data-s="LIMA"]'); }
+function ganttDet(i) {
+  var o = LID.ganttItens[i]; if (!o) return;
+  document.getElementById('ganttDet').innerHTML = '<div class="ref"><b>' + esc(o.nome) + '</b> · ' + esc(o.inicio) + '–' + esc(o.fim || '…') +
+    ' · <span class="pill p-' + o.status + '">' + rotulo(o.status) + '</span><br>' + (o.equipamento ? '<b>' + esc(o.equipamento) + '</b> – ' : '') + esc(o.ocorrencia) +
+    (o.ordem ? ' · Ordem ' + esc(o.ordem) : (o.justificativa ? ' · Sem ordem: ' + esc(o.justificativa) : '')) +
+    (o.descricao ? '<br>Pendência: ' + esc(o.descricao) : '') + (o.materiais ? '<br>LIMA: ' + esc(o.materiais) : '') + '</div>';
+}
+
 /* ----- Dashboard ----- */
 function minutos(o) {
   var a = minT0(o.inicio), b = minT0(o.fim);
@@ -924,7 +1003,7 @@ function liderDashHtml() {
       hh(ot.reduce(function (s, x) { return s + minutos(x); }, 0)) + '</td><td>' + Object.keys(lt).length + ' / ' + et.length + '</td><td>' +
       (d.enviado[t] ? '<span style="color:var(--ok);font-weight:700">Enviado</span>' : '—') + '</td></tr>';
   });
-  h += '</table>' + aptLiderHtml(d.apontamento) + '<div class="secao">Por pessoa (lançamentos do dia)</div>';
+  h += '</table>' + ganttHtml(d) + aptLiderHtml(d.apontamento) + '<div class="secao">Por pessoa (lançamentos do dia)</div>';
   if (!lista.length) return h + '<div class="vazio">Ninguém escalado ou com lançamento neste dia.</div>';
   h += '<table class="tabela"><tr><th>NOME</th><th>TURNO</th><th>OCORR.</th><th>CONCL.</th><th>ANDAM.</th><th>SEM ORDEM</th><th>HORAS</th><th style="width:22%"></th><th>1º / ÚLTIMO</th></tr>';
   lista.forEach(function (p) {
