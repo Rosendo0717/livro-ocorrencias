@@ -385,6 +385,8 @@ function carregarTurno(cracha, turno, dk) {
         oficina: ofDe_(P('Oficina'), P('Crachá'), mapa)
       };
     }).sort(function (a, b) { return b.dias - a.dias; });
+  const hist = histPendencias_();
+  pend.forEach(function (x) { x.hist = hist[x.id] || null; });
   return { ocorrencias: lista, pendencias: pend, enviado: minhaOf ? jaEnviado_(dk, turno, minhaOf) : jaEnviado_(dk, turno), cracha: normCracha(cracha), equipamentos: listaEquip_(oco) };
 }
 
@@ -441,7 +443,7 @@ function salvarOcorrencia_(cracha, d, porAdmin) {
       sh.appendRow(row);
       obj = ocoParaObj_(row);
     }
-    if (!d.ref) sincronizarPendencia_(obj);
+    if (!d.ref && !obj.ref) sincronizarPendencia_(obj);   // continuação de pendência não abre pendência nova
   } finally { lock.releaseLock(); }
   return carregarTurno(cracha, d.turno, d.dk);
 }
@@ -702,8 +704,9 @@ function montarDados_(dk, turno, cfg, of) {
   const P = function (r, t) { return r[col_(ABA.PEN, t)]; };
   const hoje = agora().dk;
   const daOf = function (r) { return ofDe_(P(r, 'Oficina'), P(r, 'Crachá'), mapa) === of; };
+  const histPend = histPendencias_();
   const abertas = pendRows.filter(function (r) { return P(r, 'Situação') === 'ABERTA' && daOf(r); }).map(function (r) {
-    return { abertaEm: P(r, 'Aberta em'), dias: dkDiff(paraDk(P(r, 'Aberta em')), hoje), turno: P(r, 'Turno'),
+    return { hist: histPend[P(r, 'ID')] || null, abertaEm: P(r, 'Aberta em'), dias: dkDiff(paraDk(P(r, 'Aberta em')), hoje), turno: P(r, 'Turno'),
       nome: P(r, 'Nome'), ocorrencia: P(r, 'Ocorrência'), descricao: P(r, 'Descrição da pendência'),
       ordem: P(r, 'Ordem/Nota'), status: P(r, 'Status original'), equipamento: P(r, 'Equipamento/TAG') || '',
       materiais: P(r, 'Materiais (LIMA)') || '' };
@@ -822,7 +825,8 @@ function montarHtml_(d, cfg) {
       const cor = a.dias >= 7 ? '#E53935' : a.dias >= 3 ? '#FF9421' : '#1a1a1a';
       h += '<tr><td style="' + td + 'text-align:center;font-weight:bold;color:' + cor + '">' + a.dias + '</td><td style="' + td + '">' +
         esc_(a.abertaEm) + ' (' + esc_(letra_(a.turno)) + ')</td><td style="' + td + '">' + esc_(a.nome) + '</td><td style="' + td + '">' +
-        (a.equipamento ? '<b>' + esc_(a.equipamento) + '</b> – ' : '') + esc_(a.ocorrencia) + '</td><td style="' + td + '">' + (a.materiais ? '<b>LIMA:</b> ' + esc_(a.materiais) : esc_(a.descricao)) + '</td><td style="' + td + 'text-align:center;background:' +
+        (a.equipamento ? '<b>' + esc_(a.equipamento) + '</b> – ' : '') + esc_(a.ocorrencia) + '</td><td style="' + td + '">' + (a.materiais ? '<b>LIMA:</b> ' + esc_(a.materiais) : esc_(a.descricao)) +
+        (a.hist && a.hist.dias > 1 ? '<br><span style="color:#777;font-size:11px">' + a.hist.dias + ' dias de trabalho · ' + hhmm_(a.hist.min) + ' · ' + esc_(a.hist.pessoas.join(', ')) + '</span>' : '') + '</td><td style="' + td + 'text-align:center;background:' +
         (corStatus[a.status] || '#fff') + ';color:' + (txtStatus[a.status] || '#000') + '">' + esc_(a.status) + '</td><td style="' + td + 'text-align:center">' +
         esc_(a.ordem) + '</td></tr>';
     });
@@ -1158,11 +1162,12 @@ function liderPainel(cracha, dkPedido, ofPedida) {
     janelas[t] = paraHm(pad2(Math.floor(j.ini / 60)) + ':' + pad2(j.ini % 60)) + ' às ' + paraHm(pad2(Math.floor(j.fim / 60)) + ':' + pad2(j.fim % 60));
   });
   const P = function (r, t) { return r[col_(ABA.PEN, t)]; };
+  const histL = histPendencias_();
   const pend = ler_(ABA.PEN).rows.filter(function (r) {
     return P(r, 'Situação') === 'ABERTA' && daOf(ofDe_(P(r, 'Oficina'), P(r, 'Crachá'), mapa));
   }).map(function (r) {
     const ab = paraDk(P(r, 'Aberta em'));
-    return { id: P(r, 'ID'), abertaEm: dkToBr(ab), dias: dkDiff(ab, now.dk), turno: P(r, 'Turno'), nome: P(r, 'Nome'),
+    return { id: P(r, 'ID'), hist: histL[P(r, 'ID')] || null, abertaEm: dkToBr(ab), dias: dkDiff(ab, now.dk), turno: P(r, 'Turno'), nome: P(r, 'Nome'),
       ocorrencia: P(r, 'Ocorrência'), descricao: P(r, 'Descrição da pendência'), lt: P(r, 'Nº LT'), ordem: P(r, 'Ordem/Nota'),
       statusOriginal: P(r, 'Status original'), equipamento: P(r, 'Equipamento/TAG') || '', materiais: P(r, 'Materiais (LIMA)') || '', oficina: ofDe_(P(r, 'Oficina'), P(r, 'Crachá'), mapa) };
   }).sort(function (a, b) { return b.dias - a.dias; });
@@ -1419,4 +1424,88 @@ function adminExcluirPessoa(token, cracha) {
     sh.deleteRow(i + 2);
   } finally { lock.releaseLock(); }
   return adminDados(token);
+}
+
+
+/*****************************************************************
+ * CONTINUAR UMA PENDÊNCIA (serviço que passa de um dia para outro)
+ *****************************************************************/
+
+function minOco_(o) {
+  const a = hmToMin(o.inicio), b = hmToMin(o.fim);
+  if (a === null || b === null) return 0;
+  return b >= a ? b - a : b + 1440 - a;
+}
+function hhmm_(m) { return Math.floor(m / 60) + 'h' + pad2(m % 60); }
+
+// Para cada pendência: em quantos dias foi trabalhada, quanto tempo somou e quem trabalhou
+function histPendencias_() {
+  const origem = {};
+  ler_(ABA.PEN).rows.forEach(function (r) { const o = r[col_(ABA.PEN, 'ID ocorrência origem')]; if (o) origem[o] = r[col_(ABA.PEN, 'ID')]; });
+  const h = {};
+  ler_(ABA.OCO).rows.map(ocoParaObj_).forEach(function (o) {
+    const k = o.ref || origem[o.id];
+    if (!k) return;
+    const x = h[k] = h[k] || { diasSet: {}, min: 0, pessoasSet: {} };
+    x.diasSet[o.dk] = 1; x.min += minOco_(o); x.pessoasSet[o.nome] = 1;
+  });
+  Object.keys(h).forEach(function (k) {
+    h[k] = { dias: Object.keys(h[k].diasSet).length, min: h[k].min, pessoas: Object.keys(h[k].pessoasSet) };
+  });
+  return h;
+}
+
+// d: { feito, inicio, fim, status (CONCLUIDO | ANDAMENTO | LIMA), falta, materiais, lt, ordem, justificativa, equipamento }
+// CONCLUIDO fecha a pendência; ANDAMENTO/LIMA mantém a MESMA pendência aberta e só atualiza o que falta.
+function continuarPendencia(cracha, pendId, turno, dk, d) {
+  cracha = normCracha(cracha);
+  const p = pessoas_().filter(function (x) { return x.cracha === cracha; })[0];
+  if (!p) throw new Error('Crachá não cadastrado.');
+  d = d || {};
+  const feito = String(d.feito || '').trim().toUpperCase();
+  const status = String(d.status || '').toUpperCase();
+  const falta = String(d.falta || '').trim().toUpperCase();
+  const materiais = String(d.materiais || '').trim().toUpperCase();
+  if (feito.length < 5) throw new Error('Descreva o que foi feito hoje.');
+  if (!paraHm(d.inicio)) throw new Error('Informe a hora de início.');
+  if (['CONCLUIDO', 'ANDAMENTO', 'LIMA'].indexOf(status) < 0) throw new Error('Escolha como o serviço fica: Concluído, Andamento ou LIMA.');
+  if (status === 'CONCLUIDO' && !paraHm(d.fim)) throw new Error('Informe a hora de fim.');
+  if (status === 'ANDAMENTO' && falta.length < 5) throw new Error('Descreva o que ainda falta.');
+  if (status === 'LIMA' && materiais.length < 3) throw new Error('Liste os materiais (LIMA).');
+
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  let pend;
+  try {
+    const sh = aba_(ABA.PEN);
+    const lin = acharLinha_(ABA.PEN, 'ID', pendId);
+    if (!lin) throw new Error('Pendência não encontrada.');
+    const row = sh.getRange(lin, 1, 1, CAB.Pendencias.length).getValues()[0];
+    if (row[col_(ABA.PEN, 'Situação')] !== 'ABERTA') throw new Error('Essa pendência não está mais aberta.');
+    const now = agora();
+    if (status === 'CONCLUIDO') {
+      row[col_(ABA.PEN, 'Situação')] = 'FINALIZADA';
+      row[col_(ABA.PEN, 'Finalizada em')] = dkToBr(dk);
+      row[col_(ABA.PEN, 'Turno finalização')] = turno;
+      row[col_(ABA.PEN, 'Crachá finalizador')] = p.cracha;
+      row[col_(ABA.PEN, 'Nome finalizador')] = p.nome;
+      row[col_(ABA.PEN, 'O que foi feito')] = feito;
+      row[col_(ABA.PEN, 'Registrado em')] = now.carimbo;
+    } else {
+      row[col_(ABA.PEN, 'Status original')] = status;
+      if (status === 'ANDAMENTO') { row[col_(ABA.PEN, 'Descrição da pendência')] = falta; row[col_(ABA.PEN, 'Materiais (LIMA)')] = ''; }
+      else row[col_(ABA.PEN, 'Materiais (LIMA)')] = materiais;
+    }
+    sh.getRange(lin, 1, 1, row.length).setValues([row]);
+    pend = row;
+  } finally { lock.releaseLock(); }
+
+  const P = function (t) { return pend[col_(ABA.PEN, t)]; };
+  const texto = (status === 'CONCLUIDO' ? 'FINALIZAÇÃO' : 'CONTINUAÇÃO') + ' DE PENDÊNCIA (' + dkToBr(paraDk(P('Aberta em'))) + ' ' +
+    rot_(P('Turno')) + ' - ' + P('Nome') + '): ' + feito;
+  return salvarOcorrencia(cracha, {
+    turno: turno, dk: dk, ocorrencia: texto, inicio: d.inicio, fim: d.fim, status: status,
+    descricao: status === 'ANDAMENTO' ? falta : '', materiais: status === 'LIMA' ? materiais : '',
+    lt: d.lt || P('Nº LT'), ordem: d.ordem || P('Ordem/Nota'), justificativa: d.justificativa,
+    equipamento: d.equipamento || P('Equipamento/TAG'), ref: pendId
+  });
 }
