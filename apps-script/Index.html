@@ -66,6 +66,7 @@
   .acoes{display:flex;flex-direction:column;gap:6px;justify-content:center}
   .acoes button{padding:9px 14px;border-radius:9px;font-weight:700;font-size:13px;background:var(--fundo);color:var(--azul)}
   .acoes .fin{background:var(--verde);color:#fff}
+  .acoes .cont{background:var(--azul);color:#fff}
   .dias{font-size:22px;font-weight:700;text-align:center;min-width:60px;display:flex;flex-direction:column;justify-content:center}
   .dias small{font-size:11px;font-weight:400;color:var(--suave)}
 
@@ -274,15 +275,22 @@
 <!-- ============ MODAL FINALIZAR PENDÊNCIA ============ -->
 <div class="fundoModal oculto" id="mFin">
   <div class="modal">
-    <h2>Finalizar pendência</h2>
-    <div class="ctx">Fica registrado que você finalizou, e entra como ocorrência no seu turno.</div>
+    <h2 id="pTitulo">Continuar pendência</h2>
+    <div class="ctx">O que você fizer hoje entra como ocorrência no seu turno, ligada a esta mesma pendência (sem abrir outra).</div>
     <div class="ref" id="pRef"></div>
-    <label>O QUE FOI FEITO (obrigatório)</label>
-    <textarea id="pFeito" placeholder="Descreva o serviço que finalizou a pendência"></textarea>
+    <label>O QUE FOI FEITO HOJE (obrigatório)</label>
+    <textarea id="pFeito" placeholder="Descreva o que você fez neste serviço hoje"></textarea>
     <div class="linha">
       <div><label>INÍCIO</label><div class="hrs"><input type="time" id="pIni"><button onclick="agoraEm('pIni')">AGORA</button></div></div>
       <div><label>FIM</label><div class="hrs"><input type="time" id="pFim"><button onclick="agoraEm('pFim')">AGORA</button></div></div>
     </div>
+    <label>COMO O SERVIÇO FICA</label>
+    <div class="status" id="pStatus">
+      <button class="s-CONCLUIDO" data-s="CONCLUIDO">CONCLUÍDO</button>
+      <button class="s-ANDAMENTO" data-s="ANDAMENTO">CONTINUA EM ANDAMENTO</button>
+    </div>
+    <div id="boxPFalta" class="oculto"><label>O QUE AINDA FALTA (obrigatório)</label><textarea id="pFalta"></textarea></div>
+    <div id="boxPMat" class="oculto"><textarea id="pMat"></textarea></div>
     <div class="linha">
       <div><label>Nº LT</label><input id="pLt" placeholder="Opcional"></div>
       <div><label>ORDEM OU NOTA</label><input id="pOrdem" inputmode="numeric" placeholder="Só números"></div>
@@ -294,7 +302,7 @@
     <div class="erro" id="pErro"></div>
     <div class="botoes">
       <button class="b-sec" onclick="fechar('mFin')">CANCELAR</button>
-      <button class="b-pri" onclick="confirmarFinalizar()">FINALIZAR</button>
+      <button class="b-pri" id="pSalvar" onclick="confirmarFinalizar()">SALVAR</button>
     </div>
   </div>
 </div>
@@ -606,9 +614,11 @@ function cartaoPend(p) {
   var cor = p.dias >= 7 ? 'var(--pen)' : p.dias >= 3 ? '#FF9421' : 'var(--azul)';
   return '<div class="item"><div class="dias" style="color:' + cor + '">' + p.dias + '<small>dia(s)</small></div>' +
     '<div class="corpo"><div class="txt">' + (p.equipamento ? '<span class="eq">' + esc(p.equipamento) + '</span>' : '') + esc(p.ocorrencia) + '</div><div class="det"><span class="pill p-' + p.statusOriginal + '">' +
-    rotulo(p.statusOriginal) + '</span><b>Falta:</b> ' + esc(p.descricao) + '</div><div class="det">Aberta em ' + esc(p.abertaEm) +
-    ' · ' + rt(p.turno) + ' · ' + esc(p.nome) + (p.ordem ? ' · Ordem ' + esc(p.ordem) : '') + (p.lt ? ' · LT ' + esc(p.lt) : '') + '</div></div>' +
-    '<div class="acoes"><button class="fin" onclick="abrirFinalizar(\'' + p.id + '\')">FINALIZAR</button></div></div>';
+    rotulo(p.statusOriginal) + '</span>' + (p.materiais ? '<b>LIMA (materiais):</b> ' + esc(p.materiais) : '<b>Falta:</b> ' + esc(p.descricao)) + '</div><div class="det">Aberta em ' + esc(p.abertaEm) +
+    ' · ' + rt(p.turno) + ' · ' + esc(p.nome) + (p.ordem ? ' · Ordem ' + esc(p.ordem) : '') + (p.lt ? ' · LT ' + esc(p.lt) : '') + '</div>' +
+    (p.hist && p.hist.dias > 1 ? '<div class="det" style="color:var(--azul)">Trabalhada em <b>' + p.hist.dias + '</b> dia(s) · ' + hh(p.hist.min) + ' · ' + esc(p.hist.pessoas.join(', ')) + '</div>' : '') + '</div>' +
+    '<div class="acoes"><button class="cont" onclick="abrirFinalizar(\'' + p.id + '\', \'ANDAMENTO\')">CONTINUAR</button>' +
+    '<button class="fin" onclick="abrirFinalizar(\'' + p.id + '\', \'CONCLUIDO\')">FINALIZAR</button></div></div>';
 }
 
 /* ================= FORMULÁRIO ================= */
@@ -626,7 +636,7 @@ function abrirForm(id, admin) {
   FORM_ADMIN = !!admin;
   var fonte = admin ? ADM.lanc : S.dados;
   var o = id ? fonte.ocorrencias.filter(function (x) { return x.id === id; })[0] : null;
-  S.editId = o ? o.id : null; S.confirmarSobrep = false; S.confirmarDel = false;
+  S.editId = o ? o.id : null; S.confirmarSobrep = false; S.confirmarDel = false; S.pendDecidida = null;
   document.getElementById('fTitulo').textContent = o ? 'Editar ocorrência' : 'Nova ocorrência';
   document.getElementById('fCtx').textContent = admin
     ? 'ADMINISTRADOR · ' + (o ? o.nome + ' · ' : '') + rt(ADM.turno) + ' · ' + br(ADM.dk)
@@ -722,6 +732,15 @@ function salvar() {
   if (d.status === 'CONCLUIDO') d.descricao = '';
   e.textContent = '';
 
+  var pa = pendenciaDaOrdem(d);
+  if (pa) {
+    S.pendForm = d; S.pendAchada = pa.id;
+    document.getElementById('fAlerta').innerHTML = '<div class="alerta" style="background:#E3F0FB">A ordem <b>' + esc(d.ordem) + '</b> já tem pendência aberta desde <b>' +
+      esc(pa.abertaEm) + '</b> (' + esc(pa.nome) + '): ' + esc(pa.ocorrencia) + '.<br>Este lançamento é continuação desse serviço?' +
+      '<div class="botoes" style="margin-top:10px"><button class="b-pri" onclick="salvarComoContinuacao()">SIM, É CONTINUAÇÃO</button>' +
+      '<button class="b-sec" onclick="salvarComoNovo()">NÃO, É OUTRO SERVIÇO</button></div></div>';
+    return;
+  }
   var conflito = FORM_ADMIN ? null : sobreposicao(d);
   if (conflito && !S.confirmarSobrep) {
     document.getElementById('fAlerta').innerHTML = '<div class="alerta">Esse horário se sobrepõe a "' + esc(conflito.ocorrencia) +
@@ -761,30 +780,63 @@ function sobreposicao(d) {
 }
 
 /* ================= FINALIZAR PENDÊNCIA ================= */
-function abrirFinalizar(id) {
+function abrirFinalizar(id, modo) {
   var p = S.dados.pendencias.filter(function (x) { return x.id === id; })[0];
   S.pendId = id;
-  document.getElementById('pRef').innerHTML = '<b>' + esc(p.ocorrencia) + '</b><br>Falta: ' + esc(p.descricao) +
-    '<br><small>Aberta em ' + esc(p.abertaEm) + ' · ' + rt(p.turno) + ' · ' + esc(p.nome) + '</small>';
+  document.getElementById('pTitulo').textContent = modo === 'CONCLUIDO' ? 'Finalizar pendência' : 'Continuar pendência';
+  document.getElementById('pRef').innerHTML = '<b>' + (p.equipamento ? esc(p.equipamento) + ' – ' : '') + esc(p.ocorrencia) + '</b><br>' +
+    (p.materiais ? 'LIMA (materiais): ' + esc(p.materiais) : 'Falta: ' + esc(p.descricao)) +
+    '<br><small>Aberta em ' + esc(p.abertaEm) + ' · ' + rt(p.turno) + ' · ' + esc(p.nome) +
+    (p.hist && p.hist.dias > 1 ? ' · já trabalhada em ' + p.hist.dias + ' dia(s)' : '') + '</small>';
   ['pFeito','pIni','pFim','pLt','pOrdem','pJust'].forEach(function (i) { document.getElementById(i).value = ''; });
+  document.getElementById('pFalta').value = p.descricao || '';
+  document.getElementById('pMat').value = p.materiais || '';
   document.getElementById('pLt').value = p.lt || '';
   document.getElementById('pOrdem').value = p.ordem || '';
   document.getElementById('pIni').value = sugerirInicio();
   mostrarJust('pOrdem', 'boxPJust');
+  marcarPStatus(modo || 'ANDAMENTO');
   document.getElementById('pErro').textContent = '';
   document.getElementById('mFin').classList.remove('oculto');
 }
+function marcarPStatus(st) {
+  S.pStatus = st;
+  Array.prototype.forEach.call(document.querySelectorAll('#pStatus button'), function (b) { b.classList.toggle('sel', b.getAttribute('data-s') === st); });
+  document.getElementById('boxPFalta').classList.toggle('oculto', st !== 'ANDAMENTO');
+  document.getElementById('boxPMat').classList.toggle('oculto', st !== 'LIMA');
+  document.getElementById('pSalvar').textContent = st === 'CONCLUIDO' ? 'FINALIZAR' : 'SALVAR E MANTER ABERTA';
+}
+Array.prototype.forEach.call(document.querySelectorAll('#pStatus button'), function (b) { b.onclick = function () { marcarPStatus(b.getAttribute('data-s')); }; });
 
 function confirmarFinalizar() {
-  var d = { feito: val('pFeito'), inicio: val('pIni'), fim: val('pFim'), lt: val('pLt'), ordem: val('pOrdem'), justificativa: val('pJust') };
+  var d = { feito: val('pFeito'), inicio: val('pIni'), fim: val('pFim'), status: S.pStatus, falta: val('pFalta'), materiais: val('pMat'),
+            lt: val('pLt'), ordem: val('pOrdem'), justificativa: val('pJust') };
   var e = document.getElementById('pErro');
-  if (d.feito.length < 5) return e.textContent = 'Descreva o que foi feito.';
-  if (!d.inicio || !d.fim) return e.textContent = 'Informe início e fim.';
+  if (d.feito.length < 5) return e.textContent = 'Descreva o que foi feito hoje.';
+  if (!d.inicio) return e.textContent = 'Informe a hora de início.';
+  if (d.status === 'CONCLUIDO' && !d.fim) return e.textContent = 'Informe a hora de fim.';
+  if (d.status === 'ANDAMENTO' && d.falta.length < 5) return e.textContent = 'Descreva o que ainda falta.';
+  if (d.status === 'LIMA' && d.materiais.length < 3) return e.textContent = 'Liste os materiais (LIMA).';
   if (!d.ordem && d.justificativa.length < 5) return e.textContent = 'Informe a ordem/nota ou justifique por que está sem.';
   if (d.ordem) d.justificativa = '';
   erroAtual = function (m) { e.textContent = m; };
-  api('finalizarPendencia', [S.cracha, S.pendId, S.turno, S.dk, d], function (r) { fechar('mFin'); aplicar(r); toast('Pendência finalizada'); });
+  api('continuarPendencia', [S.cracha, S.pendId, S.turno, S.dk, d], function (r) {
+    fechar('mFin'); aplicar(r); toast(d.status === 'CONCLUIDO' ? 'Pendência finalizada' : 'Continuação registrada na mesma pendência'); });
 }
+
+// Novo lançamento com ordem que já tem pendência aberta: pergunta se é continuação
+function pendenciaDaOrdem(d) {
+  if (FORM_ADMIN || d.id || !d.ordem || S.pendDecidida === d.ordem) return null;
+  return (S.dados.pendencias || []).filter(function (p) { return String(p.ordem) === String(d.ordem); })[0] || null;
+}
+function salvarComoContinuacao() {
+  var d = S.pendForm, e = document.getElementById('fErro');
+  erroAtual = function (m) { e.textContent = m; };
+  api('continuarPendencia', [S.cracha, S.pendAchada, S.turno, S.dk, { feito: d.ocorrencia, inicio: d.inicio, fim: d.fim, status: d.status,
+    falta: d.descricao, materiais: d.materiais, lt: d.lt, ordem: d.ordem, justificativa: d.justificativa, equipamento: d.equipamento }], function (r) {
+    limparRasc(); fechar('mOco'); aplicar(r); toast('Lançado como continuação da pendência'); });
+}
+function salvarComoNovo() { S.pendDecidida = S.pendForm.ordem; salvar(); }
 
 /* ================= UTILITÁRIOS ================= */
 function rt(t) { return t === 'D' ? '6X1' : 'TURNO ' + t; }
@@ -1077,7 +1129,7 @@ function renderLanc() {
     h += '<div class="secao" style="font-size:14px">Pendências em aberto – ' + esc(of) + ' (' + pend.length + ')</div>';
     if (!pend.length) h += '<div class="vazio" style="padding:10px">Nenhuma pendência em aberto.</div>';
     pend.forEach(function (p) {
-      h += cartaoPend(p).replace(/<button class="fin"[^<]*<\/button>/, '<button style="background:#fdecea;color:var(--pen)" onclick="cancelarPend(\'' + p.id + '\')">CANCELAR</button>');
+      h += cartaoPend(p).replace(/<button class="cont"[^<]*<\/button>/, '').replace(/<button class="fin"[^<]*<\/button>/, '<button style="background:#fdecea;color:var(--pen)" onclick="cancelarPend(\'' + p.id + '\')">CANCELAR</button>');
     });
   });
   c.innerHTML = h;
@@ -1390,6 +1442,12 @@ var DEMO = (function () {
       else { d.id = 'd' + Date.now(); d.cracha = '1001'; d.nome = 'ELETRICISTA EXEMPLO'; oc.push(d); }
       return pacote(); },
     excluirOcorrencia: function (c, id) { oc = oc.filter(function (o) { return o.id !== id; }); return pacote(); },
+    continuarPendencia: function (c, id, t, k, d) {
+      var p0 = pend.filter(function (p) { return p.id === id; })[0];
+      if (d.status === 'CONCLUIDO') pend = pend.filter(function (p) { return p.id !== id; });
+      else { p0.statusOriginal = d.status; p0.descricao = d.falta.toUpperCase(); p0.hist = { dias: 2, min: 300, pessoas: [p0.nome, 'ELETRICISTA EXEMPLO'] }; }
+      oc.push({ id:'c' + Date.now(), dk:dk, turno:'A', cracha:'1001', nome:'ELETRICISTA EXEMPLO', equipamento:p0.equipamento, ocorrencia:(d.status === 'CONCLUIDO' ? 'FINALIZAÇÃO' : 'CONTINUAÇÃO') + ' DE PENDÊNCIA: ' + d.feito.toUpperCase(), inicio:d.inicio, fim:d.fim, status:d.status, descricao:d.status === 'ANDAMENTO' ? d.falta.toUpperCase() : '', lt:d.lt, ordem:d.ordem, justificativa:'' });
+      return pacote(); },
     finalizarPendencia: function (c, id, t, k, d) { pend = pend.filter(function (p) { return p.id !== id; });
       oc.push({ id:'f' + Date.now(), dk:dk, turno:'A', cracha:'1001', nome:'ELETRICISTA EXEMPLO', ocorrencia:'FINALIZAÇÃO DE PENDÊNCIA: ' + d.feito.toUpperCase(), inicio:d.inicio, fim:d.fim, status:'CONCLUIDO', descricao:'', lt:d.lt, ordem:d.ordem, justificativa:(d.justificativa||'').toUpperCase() });
       return pacote(); }
