@@ -1226,6 +1226,7 @@ function limparHistorico() {
  *****************************************************************/
 
 function aptLinhas_() {
+  if (!ss_().getSheetByName(ABA.APT)) return [];   // aba ainda não criada: sem apontamento, sem erro
   return ler_(ABA.APT).rows.filter(function (r) { return r[0] !== '' && r[3]; }).map(function (r) {
     const num = function (v) { return v === '' || v === null ? null : Number(v); };
     return { cracha: normCracha(r[0]), nome: String(r[1]), centro: normOf_(r[2]), dk: paraDk(r[3]), dia: String(r[4] || ''),
